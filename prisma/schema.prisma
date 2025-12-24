@@ -1,0 +1,557 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== ENUMS ====================
+
+enum Role {
+  USER
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum ServiceType {
+  DEFAULT
+  PACKAGE
+  CUSTOM_COMMENTS
+  SUBSCRIPTION
+}
+
+enum OrderStatus {
+  PENDING
+  PROCESSING
+  IN_PROGRESS
+  COMPLETED
+  PARTIAL
+  CANCELLED
+  REFUNDED
+  ERROR
+}
+
+enum PaymentStatus {
+  UNPAID
+  PAID
+  EXPIRED
+  REFUNDED
+}
+
+enum TransactionType {
+  DEPOSIT
+  ORDER_PAYMENT
+  REFUND
+  WITHDRAW
+  API_EXPENSE
+}
+
+enum TransactionStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  EXPIRED
+}
+
+enum ChatStatus {
+  BOT_HANDLING
+  HUMAN_NEEDED
+  RESOLVED
+  CLOSED
+}
+
+enum MessageRole {
+  USER
+  BOT
+  ADMIN
+}
+
+enum ChatCategory {
+  ORDER_INQUIRY
+  PAYMENT_REMINDER
+  ORDER_UPDATE
+  COMPLAINT
+  PRE_SALES
+  GENERAL
+}
+
+enum ChatType {
+  WHATSAPP
+  WEBSITE_WIDGET
+  MANUAL
+}
+
+// ==================== MODELS ====================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  phone         String    @unique
+  password      String?
+  name          String?
+  role          Role      @default(USER)
+  balance       Decimal   @default(0) @db.Decimal(12, 2)
+  totalSpent    Decimal   @default(0) @db.Decimal(12, 2)
+  isActive      Boolean   @default(true)
+  emailVerified DateTime?
+  image         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  orders        Order[]
+  transactions  Transaction[]
+  chatSessions  ChatSession[]
+  accounts      Account[]
+  sessions      Session[]
+
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+model Service {
+  id              Int         @id @default(autoincrement())
+  providerId      Int         @unique
+  name            String
+  category        String
+  platform        String
+  type            ServiceType @default(DEFAULT)
+  rateAsli        Decimal     @db.Decimal(12, 4)
+  rateJual        Decimal     @db.Decimal(12, 4)
+  minOrder        Int
+  maxOrder        Int
+  description     String?     @db.Text
+  averageTime     String?
+  refill          Boolean     @default(false)
+  cancel          Boolean     @default(false)
+  isActive        Boolean     @default(true)
+  isFeatured      Boolean     @default(false)
+  showInBanner    Boolean     @default(false)
+  showStats       Boolean     @default(true)
+  customNotes     Json?
+  trafficStats    Json?       @default("{\"views\": 0, \"clicks\": 0, \"orders\": 0}")
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  labels ServiceLabelOnService[]
+  tags   ServiceTagOnService[]
+  orders Order[]
+
+  @@index([platform])
+  @@index([category])
+  @@index([isActive])
+  @@map("services")
+}
+
+model ServiceLabel {
+  id          Int       @id @default(autoincrement())
+  name        String    @unique
+  icon        String?
+  color       String
+  bgColor     String
+  textColor   String    @default("#FFFFFF")
+  position    String    @default("top-right")
+  isActive    Boolean   @default(true)
+  sortOrder   Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  services ServiceLabelOnService[]
+
+  @@map("service_labels")
+}
+
+model ServiceLabelOnService {
+  serviceId Int
+  labelId   Int
+
+  service Service      @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  label   ServiceLabel @relation(fields: [labelId], references: [id], onDelete: Cascade)
+
+  @@id([serviceId, labelId])
+  @@map("service_labels_on_services")
+}
+
+model ServiceTag {
+  id          Int       @id @default(autoincrement())
+  name        String    @unique
+  icon        String?
+  color       String
+  bgColor     String
+  textColor   String    @default("#FFFFFF")
+  isActive    Boolean   @default(true)
+  sortOrder   Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  services ServiceTagOnService[]
+
+  @@map("service_tags")
+}
+
+model ServiceTagOnService {
+  serviceId Int
+  tagId     Int
+
+  service Service    @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  tag     ServiceTag @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([serviceId, tagId])
+  @@map("service_tags_on_services")
+}
+
+model Order {
+  id              String        @id
+  userId          String
+  serviceId       Int
+  providerOrderId String?
+  buyerName       String?
+  target          String
+  quantity        Int
+  priceModal      Decimal       @db.Decimal(12, 2)
+  priceSell       Decimal       @db.Decimal(12, 2)
+  profit          Decimal       @db.Decimal(12, 2)
+  startCount      Int?
+  remains         Int?
+  status          OrderStatus   @default(PENDING)
+  paymentStatus   PaymentStatus @default(UNPAID)
+  isManual        Boolean       @default(false)
+  notes           String?       @db.Text
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  
+  // Payment reminder tracking
+  reminderCount   Int           @default(0)  // How many reminders sent
+  lastReminderAt  DateTime?                   // When last reminder was sent
+
+  user        User         @relation(fields: [userId], references: [id])
+  service     Service      @relation(fields: [serviceId], references: [id])
+  transaction Transaction?
+
+  @@index([userId])
+  @@index([serviceId])
+  @@index([status])
+  @@index([paymentStatus])
+  @@index([createdAt])
+  @@map("orders")
+}
+
+model Transaction {
+  id          String            @id @default(cuid())
+  userId      String
+  orderId     String?           @unique
+  type        TransactionType
+  amount      Decimal           @db.Decimal(12, 2)
+  fee         Decimal           @default(0) @db.Decimal(12, 2)
+  gateway     String?
+  referenceId String?
+  paymentUrl  String?           @db.Text
+  expiredAt   DateTime?
+  status      TransactionStatus @default(PENDING)
+  metadata    Json?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  user  User   @relation(fields: [userId], references: [id])
+  order Order? @relation(fields: [orderId], references: [id])
+
+  @@index([userId])
+  @@index([status])
+  @@index([type])
+  @@index([createdAt])
+  @@map("transactions")
+}
+
+model ChatSession {
+  id           String       @id @default(cuid())
+  type         ChatType     @default(WHATSAPP)
+  userId       String?
+  userPhone    String       // Clean phone number for database lookup
+  userChatId   String?      // WAHA chatId with @lid/@c.us suffix for message sending
+  userName     String?
+  orderId      String?
+  status       ChatStatus   @default(BOT_HANDLING)
+  category     ChatCategory @default(GENERAL)
+  lastIntent   String?
+  isComplaint  Boolean      @default(false)
+  priority     Int          @default(0)
+  summary      String?      @db.Text
+  aiModel      String       @default("gemini-2.5-flash")
+  takenByAdmin String?
+  sentiment    String?
+  visitorId    String?      // For website widget sessions
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  closedAt     DateTime?
+
+  user     User?         @relation(fields: [userId], references: [id])
+  messages ChatMessage[]
+
+  @@index([userPhone])
+  @@index([status])
+  @@index([isComplaint])
+  @@index([category])
+  @@index([type])
+  @@index([visitorId])
+  @@map("chat_sessions")
+}
+
+model ChatMessage {
+  id        String      @id @default(cuid())
+  sessionId String
+  role      MessageRole
+  content   String      @db.Text
+  createdAt DateTime    @default(now())
+
+  session ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@map("chat_messages")
+}
+
+model Setting {
+  id        String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  @@map("settings")
+}
+
+model ApiBalanceLog {
+  id        String   @id @default(cuid())
+  balance   Decimal  @db.Decimal(12, 2)
+  createdAt DateTime @default(now())
+
+  @@map("api_balance_logs")
+}
+
+model PromoCode {
+  id            String    @id @default(cuid())
+  code          String    @unique
+  discountType  String    // PERCENTAGE, FIXED
+  discountValue Decimal   @db.Decimal(12, 2)
+  minOrder      Decimal?  @db.Decimal(12, 2)
+  maxDiscount   Decimal?  @db.Decimal(12, 2)
+  usageLimit    Int?
+  usageCount    Int       @default(0)
+  isActive      Boolean   @default(true)
+  startDate     DateTime?
+  endDate       DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@map("promo_codes")
+}
+
+model ActivityLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  entity    String
+  entityId  String?
+  details   Json?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("activity_logs")
+}
+
+// ==================== CHATBOT MODELS ====================
+
+model PaymentReminder {
+  id          String    @id @default(cuid())
+  orderId     String
+  sequence    Int       // 1, 2, 3
+  scheduledAt DateTime
+  sentAt      DateTime?
+  status      String    @default("PENDING") // PENDING, SENT, CANCELLED
+  createdAt   DateTime  @default(now())
+
+  @@index([orderId])
+  @@index([scheduledAt])
+  @@index([status])
+  @@map("payment_reminders")
+}
+
+model ChatQuickReply {
+  id         String   @id @default(cuid())
+  title      String
+  content    String   @db.Text
+  category   String?
+  shortcut   String?  @unique
+  usageCount Int      @default(0)
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@map("chat_quick_replies")
+}
+
+model ChatbotSettings {
+  id                    String   @id @default("main")
+  aiModel               String   @default("gemini-2.5-flash")
+  isActive              Boolean  @default(true)
+  
+  // Prompts - separate for widget and whatsapp
+  widgetSystemPrompt    String?  @db.Text
+  whatsappSystemPrompt  String?  @db.Text
+  
+  // AI Personality
+  personality           String   @default("friendly") // formal, casual, friendly, professional
+  includeEmoji          Boolean  @default(true)
+  responseLength        String   @default("medium") // short, medium, long
+  
+  // Widget Customization
+  widgetPrimaryColor    String   @default("#7c3aed")
+  widgetPosition        String   @default("bottom-right") // bottom-right, bottom-left
+  widgetGreeting        String?  @db.Text
+  widgetAvatarUrl       String?
+  widgetAutoOpenDelay   Int      @default(0) // 0 = don't auto-open, in seconds
+  widgetEnabled         Boolean  @default(true)
+  
+  // Auto-escalation
+  escalationKeywords    String[] @default([])
+  escalationAfterMsgs   Int      @default(5)
+  
+  // Working hours
+  workingHours          Json?
+  reminderIntervals     Json     @default("[15, 60, 360]")
+  autoResolveHours      Int      @default(24)
+  
+  // Context Memory - remembers previous conversation
+  contextMemoryEnabled  Boolean  @default(true)
+  contextMemoryCount    Int      @default(10) // Number of messages to remember (1-20)
+  
+  // Knowledge Base - FAQ and docs integration
+  knowledgeBaseEnabled  Boolean  @default(true)
+  strictMode            Boolean  @default(false) // Only answer from KB, don't make up info
+  
+  // Advanced AI Settings
+  adminWhatsappNumber   String?  // WhatsApp number for complaint redirect
+  serviceQueryLimit     Int      @default(5) // Max services to show (1-20)
+  databaseAccessEnabled Boolean  @default(true) // Allow AI to query database
+  orderHistoryLimit     Int      @default(5) // Orders shown in WA context (1-10)
+  
+  // Message Templates (use variables: {{order_id}}, {{service_name}}, {{amount}}, {{payment_link}}, {{customer_name}}, {{target}}, {{quantity}}, {{platform}}, {{date}})
+  paymentSuccessTemplate  String?  @db.Text  // Template for successful payment notification
+  reminderTemplate1       String?  @db.Text  // Reminder 1 - Friendly
+  reminderTemplate2       String?  @db.Text  // Reminder 2 - Urgency
+  reminderTemplate3       String?  @db.Text  // Reminder 3 - Final warning
+  
+  updatedAt             DateTime @updatedAt
+
+  @@map("chatbot_settings")
+}
+
+model ChatAnalytics {
+  id            String   @id @default(cuid())
+  date          DateTime @db.Date
+  totalChats    Int      @default(0)
+  totalMessages Int      @default(0)
+  botHandled    Int      @default(0)
+  adminHandled  Int      @default(0)
+  avgResponseMs Int      @default(0)
+  widgetChats   Int      @default(0)
+  whatsappChats Int      @default(0)
+  resolvedChats Int      @default(0)
+  complaints    Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  @@unique([date])
+  @@map("chat_analytics")
+}
+
+model KnowledgeBase {
+  id         String   @id @default(cuid())
+  question   String   @db.Text
+  answer     String   @db.Text
+  category   String?
+  keywords   String[] @default([])
+  isActive   Boolean  @default(true)
+  usageCount Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@map("knowledge_base")
+}
+
+model AIProvider {
+  id          String    @id @default(cuid())
+  name        String    @unique  // "gemini", "openai", "anthropic"
+  displayName String              // "Google Gemini", "OpenAI ChatGPT"
+  apiKey      String?   @db.Text
+  baseUrl     String?
+  isActive    Boolean   @default(true)
+  isConfigured Boolean  @default(false)
+  sortOrder   Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  models      AIModel[]
+
+  @@map("ai_providers")
+}
+
+model AIModel {
+  id          String     @id @default(cuid())
+  providerId  String
+  modelId     String     // "gemini-2.5-flash", "gpt-4o"
+  displayName String     // "Gemini 2.5 Flash", "GPT-4o"
+  description String?
+  isDefault   Boolean    @default(false)
+  isActive    Boolean    @default(true)
+  maxTokens   Int?       @default(8192)
+  sortOrder   Int        @default(0)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  provider    AIProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, modelId])
+  @@index([providerId])
+  @@map("ai_models")
+}
+
